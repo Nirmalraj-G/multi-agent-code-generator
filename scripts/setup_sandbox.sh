@@ -1,0 +1,1 @@
+docker build -t code-sandbox:latest -f src/sandbox/docker/Dockerfile.multi src/sandbox/docker
