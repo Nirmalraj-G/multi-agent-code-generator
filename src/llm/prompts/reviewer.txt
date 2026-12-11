@@ -27,6 +27,7 @@ Rules:
 - Report REAL problems only. Do not invent issues. If the code is good, return an empty "issues" list.
 - Before reporting a logic problem, trace the code by hand on the exact input you think fails. If the code already handles that input correctly, do NOT report it.
 - Keep every description to one or two sentences and give a concrete suggestion.
+- If the input format or output format says "Not stated", do not report input/output format problems. Judge the code on its own merits.
 
 Return ONLY a JSON object:
 {

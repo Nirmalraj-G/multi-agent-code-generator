@@ -35,3 +35,5 @@ def test_other_errors_are_not_retried(monkeypatch):
     with pytest.raises(client.LLMError):
         client.chat("hi")
     assert len(calls) == 1
+    
+    

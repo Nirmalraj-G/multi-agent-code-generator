@@ -9,6 +9,7 @@ Create {{count}} DIFFERENT test cases (never repeat the same input):
 - 2 typical inputs
 - boundary inputs. Even if the specification promises "valid" or "positive" input, ALWAYS also test the smallest values and the values just around them. For numbers: 0, 1, 2 and one negative number. For text or lists: empty, a single element or character, and duplicates.
 - 1 slightly larger input
+- If two rules could apply to the same input, include an input that matches both rules at once, to prove which rule wins.
 Decide each expected output by the common-sense definition of the task.
 
 Rules:
