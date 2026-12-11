@@ -19,7 +19,7 @@ Rules for the specification:
 - "output_format" must describe the EXACT text printed. For yes/no questions, print exactly Yes or No (capital Y or N) unless the user asked otherwise. When several values are printed, state exactly how they are separated (for example one per line, or single spaces).
 - If the user did not say how the output should look, mention the format you chose in "assumptions".
 - "constraints" are requirements stated by the user (performance, algorithm, restrictions). Use an empty list if there are none.
-- "edge_cases" are unusual INPUTS the program must handle (for example 0, 1, negative numbers, empty input, duplicates). Do not write assumptions or guarantees here; those belong in "assumptions".
+- "edge_cases" are unusual INPUTS the program must handle (for example 0, 1, negative numbers, empty input, duplicates). Never use "edge_cases" to promise or restrict the input (WRONG: "The input will be a positive integer"). Promises belong in "assumptions".
 
 Return ONLY a JSON object with exactly these keys:
 {

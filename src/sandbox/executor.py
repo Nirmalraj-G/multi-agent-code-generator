@@ -41,6 +41,22 @@ def _truncate(text: str) -> str:
         return text
     return text[:MAX_OUTPUT_CHARS] + f"\n... [output truncated at {MAX_OUTPUT_CHARS} characters]"
 
+DOCKER_FAILURE_MARKERS = (
+    "failed to connect to the docker api",
+    "cannot connect to the docker daemon",
+    "error during connect",
+    "is the docker daemon running",
+    "unable to find image",
+    "pull access denied",
+    "docker: error response from daemon",
+)
+
+
+def _docker_failed(stderr: str) -> bool:
+    """True when Docker itself failed (not running, image missing), not the user's code."""
+    text = (stderr or "").lower()
+    return any(marker in text for marker in DOCKER_FAILURE_MARKERS)
+
 
 def _kill_container(name: str) -> None:
     try:
@@ -130,7 +146,7 @@ def run_code(
         stderr = proc.stderr
 
         # Docker itself failed (daemon not running, image missing, ...)
-        if code_ == 125 and "docker:" in stderr:
+        if code_ != 0 and _docker_failed(stderr):
             return ExecutionResult(
                 stderr=_truncate(stderr),
                 duration=duration,
