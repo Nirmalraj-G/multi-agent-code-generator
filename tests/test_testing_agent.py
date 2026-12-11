@@ -47,3 +47,10 @@ def test_docker_failure_is_recognized():
     assert _docker_failed(msg)
     assert _docker_failed("Cannot connect to the Docker daemon at unix:///var/run/docker.sock")
     assert not _docker_failed("ZeroDivisionError: division by zero")
+    
+
+
+def test_docker_desktop_messages_are_recognized():
+    from src.sandbox.executor import _docker_failed
+
+    assert _docker_failed("Docker Desktop is manually paused. Unpause it to continue.")

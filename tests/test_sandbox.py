@@ -1,4 +1,9 @@
-from src.sandbox.executor import run_code
+import pytest
+
+from src.sandbox.executor import check_sandbox, run_code
+
+_SANDBOX_OK, _SANDBOX_MSG = check_sandbox()
+pytestmark = pytest.mark.skipif(not _SANDBOX_OK, reason=f"Docker sandbox unavailable: {_SANDBOX_MSG}")
 
 
 # ---------- Happy path: every language ----------
@@ -44,13 +49,13 @@ def test_stdin():
 
 def test_runtime_error_is_reported():
     r = run_code("python", "print(1/0)")
-    assert not r.success
+    assert r.error is None and not r.success
     assert "ZeroDivisionError" in r.stderr
 
 
 def test_compile_error_is_reported():
     r = run_code("c", "int main( { return 0; }")
-    assert not r.success
+    assert r.error is None and not r.success
     assert "error" in r.stderr.lower()
 
 
@@ -77,24 +82,24 @@ def test_network_is_blocked():
         "urllib.request.urlopen('http://example.com', timeout=3)\n"
     )
     r = run_code("python", code)
-    assert not r.success
+    assert r.error is None and not r.success
 
 
 def test_cannot_write_to_filesystem():
     r = run_code("python", "open('/etc/hacked', 'w').write('x')")
-    assert not r.success
+    assert r.error is None and not r.success
 
 
 def test_cannot_modify_mounted_code():
     r = run_code("python", "import os; os.remove('/code/main.py')")
-    assert not r.success
+    assert r.error is None and not r.success
 
 
 def test_memory_bomb_is_stopped():
     r = run_code("python", "x = bytearray(1024 * 1024 * 1024)\nprint(len(x))")
-    assert not r.success
+    assert r.error is None and not r.success
 
 
 def test_fork_bomb_is_contained():
     r = run_code("python", "import os\nwhile True:\n    os.fork()", timeout=5)
-    assert not r.success
+    assert r.error is None and not r.success

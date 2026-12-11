@@ -49,6 +49,8 @@ DOCKER_FAILURE_MARKERS = (
     "unable to find image",
     "pull access denied",
     "docker: error response from daemon",
+    "docker desktop",
+    "dockerdesktoplinuxengine",
 )
 
 
@@ -174,6 +176,43 @@ def run_code(
             duration=duration,
         )
 
+
+def check_sandbox() -> tuple[bool, str]:
+    """Quick pre-flight check: is Docker reachable and is the sandbox image built?
+
+    Returns (ok, message). The message is shown to the user when ok is False.
+    """
+    try:
+        proc = subprocess.run(
+            ["docker", "image", "inspect", IMAGE_NAME],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+    except FileNotFoundError:
+        return False, "Docker is not installed or not on PATH."
+    except subprocess.TimeoutExpired:
+        return False, (
+            "Docker did not respond in time. Please make sure Docker Desktop "
+            "is running (and not paused), then try again."
+        )
+
+    if proc.returncode == 0:
+        return True, ""
+
+    error_text = (proc.stderr or "").lower()
+    if "no such image" in error_text or "no such object" in error_text:
+        return False, (
+            "The sandbox image is missing. Build it with: "
+            "docker build -t code-sandbox:latest -f src/sandbox/docker/Dockerfile.multi "
+            "src/sandbox/docker"
+        )
+    return False, (
+        "The code sandbox is not available. Please make sure Docker Desktop "
+        "is running (and not paused), then try again."
+    )
 
 if __name__ == "__main__":
     # Quick manual test:  uv run python -m src.sandbox.executor
