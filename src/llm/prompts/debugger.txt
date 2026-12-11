@@ -24,6 +24,7 @@ Instructions:
 2. Make the SMALLEST change that fixes the problem. Keep the same language, the same input and output behaviour, and everything that already works. Do not try an idea from the "earlier attempts" list again.
 3. Language rules: {{language_rules}}
 4. A failing test can itself be wrong (its expected output may be miscalculated). If you have carefully checked and the code follows the specification while the test contradicts it, return the code UNCHANGED and start your diagnosis with "TEST_MAY_BE_WRONG:".
+5. Before you answer, trace your corrected code by hand on the first failing input and check that it would print exactly the expected output. If it would not, improve the fix.
 
 Reply in EXACTLY this format, with nothing before or after it:
 DIAGNOSIS: one or two sentences saying what was wrong and what you changed

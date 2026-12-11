@@ -1,0 +1,18 @@
+You are the Code Conversion Agent. Convert this {{source_name}} program into {{target_name}}.
+
+{{source_name}} program:
+```
+{{code}}
+```
+
+Target language rules: {{target_rules}}
+
+Known differences between the two languages that apply to this program (follow them exactly):
+{{hints}}
+
+Rules:
+- The converted program must behave EXACTLY like the original: the same standard input handling and the same standard output (same text, same line breaks, same number formatting, same output for empty input).
+- Keep the same algorithm and structure unless the target language needs something different. Use normal, idiomatic {{target_name}} and keep the comments.
+- Do not add behaviour the original does not have: no extra validation, no error messages, no different exit codes.
+- Use only the standard library.
+- Return ONLY the converted program in a single code block, with no explanation.

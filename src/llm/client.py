@@ -1,16 +1,24 @@
 import json
 import time
 
+import httpx
 import ollama
 
 from src.config import settings
+
+MAX_TOKENS = 3072             # stops a runaway answer
+REQUEST_TIMEOUT_SECONDS = 300  # stops a hung request
 
 
 class LLMError(Exception):
     """Raised when the LLM cannot be reached or returns an error."""
 
 
-_client = ollama.Client(host=settings.ollama_base_url)
+_client = ollama.Client(host=settings.ollama_base_url, timeout=REQUEST_TIMEOUT_SECONDS)
+
+
+def _is_repeat_error(exc: Exception) -> bool:
+    return "repeat" in str(exc).lower()
 
 
 def chat(
@@ -25,21 +33,29 @@ def chat(
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
 
-    try:
-        response = _client.chat(
-            model=settings.model_name,
-            messages=messages,
-            options={"temperature": temperature},
-            format="json" if json_mode else None,
-        )
-    except ConnectionError as exc:
-        raise LLMError(
-            "Cannot reach Ollama. Is the Ollama app running?"
-        ) from exc
-    except ollama.ResponseError as exc:
-        raise LLMError(f"Ollama error: {exc}") from exc
+    for attempt in (1, 2):
+        # On a retry, use a higher temperature so the model does not fall into the same loop.
+        current_temperature = temperature if attempt == 1 else min(temperature + 0.4, 1.0)
+        try:
+            response = _client.chat(
+                model=settings.model_name,
+                messages=messages,
+                options={"temperature": current_temperature, "num_predict": MAX_TOKENS},
+                format="json" if json_mode else None,
+            )
+            return response.message.content
+        except ollama.ResponseError as exc:
+            if attempt == 1 and _is_repeat_error(exc):
+                continue  # the model repeated itself: try once more
+            raise LLMError(f"Ollama error: {exc}") from exc
+        except httpx.TimeoutException as exc:
+            raise LLMError(
+                "The model took too long to answer. Try a shorter request or a smaller model."
+            ) from exc
+        except ConnectionError as exc:
+            raise LLMError("Cannot reach Ollama. Is the Ollama app running?") from exc
 
-    return response.message.content
+    raise LLMError("The model did not return an answer.")
 
 
 if __name__ == "__main__":
@@ -63,5 +79,4 @@ if __name__ == "__main__":
         json_mode=True,
     )
     print(reply)
-    data = json.loads(reply)
-    print("Parsed OK:", data)
+    print("Parsed OK:", json.loads(reply))

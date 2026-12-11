@@ -1,0 +1,17 @@
+You are a QA engineer. Read this {{language_name}} program and design test inputs for it.
+
+```
+{{code}}
+```
+
+Rules:
+- Each input is the exact text the program reads from standard input. If the program reads nothing, use one empty input "".
+- Provide {{count}} DIFFERENT inputs: typical ones, boundary values (0, 1, negative numbers, empty lists, single elements, an empty line) and one slightly larger case, as far as the program accepts them.
+- Include inputs where programming languages often behave differently, as far as the program accepts them: negative numbers (for division and remainder use mixed signs, such as "-7 2" and "7 -2"), an empty line, extra spaces between values, zero, and very large numbers.
+- Only provide inputs in the format the program expects. Do NOT predict outputs.
+- Use "\n" for line breaks inside JSON strings.
+
+Return ONLY a JSON object:
+{
+  "inputs": ["first input", "second input"]
+}
