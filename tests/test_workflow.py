@@ -85,6 +85,11 @@ class FakeExplainer:
     def run(self, language, code, task_summary=""):
         return ExplanationResult(overview="ok")
 
+class FakeChecker:
+    """Never disagrees with the tests (its answer matches nothing)."""
+
+    def expected_output(self, requirements, input_text):
+        return "NOT MATCHING ANYTHING"
 
 def make_pipeline(**overrides) -> Pipeline:
     parts = dict(
@@ -95,6 +100,7 @@ def make_pipeline(**overrides) -> Pipeline:
         debugger=FakeDebugger(),
         explainer=FakeExplainer(),
         sandbox_check=lambda: (True, ""),
+        checker=FakeChecker(),
     )
     parts.update(overrides)
     return Pipeline(**parts)
@@ -110,8 +116,13 @@ def test_route_after_tests_all_passed():
     assert route_after_tests({"report": make_report([True, True])}) == "explain"
 
 
-def test_route_after_tests_failures_go_to_debug():
+def test_route_after_tests_checks_the_tests_first():
     state = {"report": make_report([True, False]), "debug_attempts": 0}
+    assert route_after_tests(state) == "check"
+
+
+def test_route_after_tests_failures_go_to_debug():
+    state = {"report": make_report([True, False]), "debug_attempts": 0, "tests_checked": True}
     assert route_after_tests(state) == "debug"
 
 
@@ -218,3 +229,82 @@ def test_sandbox_preflight_failure_stops_before_generating():
     assert final["status"] == "error"
     assert final["message"] == "Docker is down"
     assert generator.calls == 0
+    
+
+class GradedTester:
+    """FIXED passes both tests, OK passes one, anything else passes none."""
+
+    def generate(self, requirements, count=6):
+        return SCENARIOS
+
+    def run(self, language, code, scenarios, timeout=None):
+        passed = {"FIXED": 2, "OK": 1}.get(code, 0)
+        return make_report([i < passed for i in range(2)])
+
+
+class ScriptedDebugger:
+    def __init__(self, codes):
+        self.codes = list(codes)
+        self.calls = 0
+        self.seen_code: list[str] = []
+
+    def run(self, language, requirements, code, failures_text,
+            review_notes="", previous_attempts=None):
+        self.seen_code.append(code)
+        new_code = self.codes[min(self.calls, len(self.codes) - 1)]
+        self.calls += 1
+        return DebugResult(diagnosis="step", code=new_code, changed=True, test_suspect=False)
+
+
+def test_worse_fix_goes_back_to_the_best_version():
+    debugger = ScriptedDebugger(["WORSE", "FIXED"])
+    final = make_pipeline(
+        generator=FakeGenerator("OK"), tester=GradedTester(), debugger=debugger
+    ).run("do it", "python")
+    assert final["status"] == "passed"
+    assert debugger.seen_code == ["OK", "OK"]  # the second attempt started from the best version
+
+
+def test_failed_run_keeps_the_best_version():
+    final = make_pipeline(
+        generator=FakeGenerator("OK"),
+        tester=GradedTester(),
+        debugger=ScriptedDebugger(["WORSE"]),
+    ).run("do it", "python")
+    assert final["status"] == "failed"
+    assert final["code"] == "OK"
+
+
+class ExpectationAwareTester:
+    """The program always prints Even; a test passes only if it expects Even."""
+
+    def generate(self, requirements, count=6):
+        return [
+            Scenario(name="four", input="4", expected_output="Even"),
+            Scenario(name="zero", input="0", expected_output="Odd"),  # a wrong expectation
+        ]
+
+    def run(self, language, code, scenarios, timeout=None):
+        return ScenarioReport(
+            results=[
+                ScenarioResult(
+                    scenario=s, passed=(s.expected_output == "Even"), actual_output="Even"
+                )
+                for s in scenarios
+            ]
+        )
+
+
+class EvenChecker:
+    def expected_output(self, requirements, input_text):
+        return "Even"
+
+
+def test_wrong_test_is_corrected_instead_of_debugging_the_code():
+    debugger = FakeDebugger()
+    final = make_pipeline(
+        tester=ExpectationAwareTester(), checker=EvenChecker(), debugger=debugger
+    ).run("do it", "python")
+    assert final["status"] == "passed"
+    assert debugger.calls == 0
+    assert any("corrected" in event for event in final["events"])

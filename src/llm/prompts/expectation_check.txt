@@ -1,0 +1,21 @@
+You are a careful engineer. Work out by hand what a correct program prints for ONE input.
+
+Specification:
+- Task: {{task_summary}}
+- Input format: {{input_format}}
+- Output format: {{output_format}}
+
+The exact text given to the program on standard input:
+```
+{{input_text}}
+```
+
+Instructions:
+1. Apply the specification literally, step by step, to this exact input. If the specification says which rule takes priority, follow it.
+2. Write the exact text the program must print, in the specified output format (same words, same capitalisation, same separators).
+
+Return ONLY a JSON object:
+{
+  "reasoning": "two or three short sentences",
+  "correct_output": "the exact text the program prints"
+}

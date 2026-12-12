@@ -34,6 +34,9 @@ class WorkflowState(TypedDict, total=False):
     debug_attempts: int
     attempt_notes: list[str]
     stop_reason: str         # "no_change" or "test_suspect"
+    tests_checked: bool      # the failing tests were already double-checked
+    best_code: str           # the version that passed the most tests so far
+    best_report: ScenarioReport
 
     # --- outcome ---
     status: str

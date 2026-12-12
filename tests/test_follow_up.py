@@ -1,6 +1,6 @@
 from src.workflow.graph import Pipeline
 from src.features.follow_up import CodingSession, build_follow_up_request
-from tests.test_workflow import CLEAR, FakeDebugger, FakeExplainer, FakeReviewer, FakeTester
+from tests.test_workflow import CLEAR, FakeChecker, FakeDebugger, FakeExplainer, FakeReviewer, FakeTester
 
 
 class RecordingAnalyzer:
@@ -35,6 +35,7 @@ def make_session(codes, debugger=None):
         debugger=debugger or FakeDebugger(),
         explainer=FakeExplainer(),
         sandbox_check=lambda: (True, ""),
+        checker=FakeChecker()
     )
     return CodingSession(pipeline), analyzer, generator
 

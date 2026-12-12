@@ -9,6 +9,7 @@ from src.agents.base_agent import AgentError
 from src.agents.code_generator import CodeGenerator
 from src.agents.code_reviewer import CodeReviewer
 from src.agents.debugging_agent import DebuggingAgent
+from src.agents.expectation_checker import ExpectationChecker
 from src.agents.explanation_agent import ExplanationAgent
 from src.agents.requirement_analyzer import RequirementAnalyzer
 from src.agents.testing_agent import TestingAgent
@@ -17,6 +18,7 @@ from src.llm.client import LLMError
 from src.sandbox.executor import check_sandbox
 from src.sandbox.languages import UnsupportedLanguageError
 from src.utils.logger import get_logger
+from src.workflow.arbitration import arbitrate
 from src.workflow.state import (
     STATUS_CLARIFY,
     STATUS_ERROR,
@@ -77,6 +79,8 @@ def route_after_tests(state: WorkflowState) -> str:
         return "fail"
     if state.get("debug_attempts", 0) >= settings.max_debug_retries:
         return "fail"
+    if not state.get("tests_checked"):
+        return "check"  # first make sure the failing tests are not the problem
     return "debug"
 
 
@@ -111,6 +115,7 @@ class Pipeline:
         debugger=None,
         explainer=None,
         sandbox_check=None,
+        checker=None,
     ) -> None:
         self.analyzer = analyzer or RequirementAnalyzer()
         self.generator = generator or CodeGenerator()
@@ -119,6 +124,7 @@ class Pipeline:
         self.debugger = debugger or DebuggingAgent()
         self.explainer = explainer or ExplanationAgent()
         self.sandbox_check = sandbox_check or check_sandbox
+        self.checker = checker or ExpectationChecker()
         self.graph = self._build()
 
     # ---------------------------- nodes ----------------------------
@@ -181,10 +187,39 @@ class Pipeline:
 
     def run_tests(self, state: WorkflowState) -> dict:
         report = self.tester.run(state["language"], state["code"], state["scenarios"])
-        return {
+        update: dict = {
             "report": report,
             "events": [f"Tests: {report.passed_count}/{report.total} passed"],
         }
+        best = state.get("best_report")
+        if best is None or report.passed_count > best.passed_count:
+            update["best_code"] = state["code"]
+            update["best_report"] = report
+        elif report.passed_count < best.passed_count and not report.has_sandbox_problem:
+            # the last fix made things worse: go back to the best version so far
+            update["code"] = state["best_code"]
+            update["report"] = best
+            update["attempt_notes"] = state.get("attempt_notes", []) + ["That attempt made MORE tests fail than before. Do not repeat that idea."]
+            update["events"].append("That change made things worse; going back to the best version so far")
+        return update
+    
+    def check_tests(self, state: WorkflowState) -> dict:
+        """Before debugging: make sure the failing tests themselves are not wrong."""
+        arbitration = arbitrate(state["report"], state["scenarios"], state["requirements"], self.checker)
+        update: dict = {"tests_checked": True, "events": []}
+        if arbitration.skipped:
+            update["events"].append(f"Could not double-check the failing tests: {arbitration.skipped}")
+        if not arbitration.corrected:
+            return update
+
+        report = self.tester.run(state["language"], state["code"], arbitration.scenarios)
+        update["scenarios"] = arbitration.scenarios
+        update["report"] = report
+        update["best_code"] = state["code"]
+        update["best_report"] = report
+        update["events"] += [f"Test check: {note}" for note in arbitration.corrected]
+        update["events"].append(f"Tests after the correction: {report.passed_count}/{report.total} passed")
+        return update
 
     def debug(self, state: WorkflowState) -> dict:
         attempt = state.get("debug_attempts", 0) + 1
@@ -255,7 +290,7 @@ class Pipeline:
             "status": STATUS_FAILED,
             "message": (
                 f"Could not make all tests pass after {attempts} debugging attempt(s) "
-                f"({report.passed_count}/{report.total} passing). The latest version is shown below."
+                f"({report.passed_count}/{report.total} passing). The best version is shown below."
             ),
             "events": ["Stopped: giving up on this solution"],
         }
@@ -271,6 +306,7 @@ class Pipeline:
         g.add_node("review", safe_node(self.review))
         g.add_node("run_tests", safe_node(self.run_tests))
         g.add_node("debug", safe_node(self.debug))
+        g.add_node("check_tests", safe_node(self.check_tests))
         g.add_node("explain", safe_node(self.explain))
         g.add_node("finish_failed", safe_node(self.finish_failed))
 
@@ -280,7 +316,8 @@ class Pipeline:
         g.add_conditional_edges("write_tests", ok_or_stop, {"continue": "generate", "stop": END})
         g.add_conditional_edges("generate", ok_or_stop, {"continue": "review", "stop": END})
         g.add_conditional_edges("review", ok_or_stop, {"continue": "run_tests", "stop": END})
-        g.add_conditional_edges("run_tests", route_after_tests, {"explain": "explain", "debug": "debug", "fail": "finish_failed", "stop": END},)
+        g.add_conditional_edges("run_tests", route_after_tests, {"explain": "explain","check": "check_tests","debug": "debug","fail": "finish_failed","stop": END,},)
+        g.add_conditional_edges("check_tests",route_after_tests,{"explain": "explain", "debug": "debug", "fail": "finish_failed", "stop": END},)
         g.add_conditional_edges("debug", route_after_debug, {"retest": "run_tests", "fail": "finish_failed", "stop": END},)
         g.add_edge("explain", END)
         g.add_edge("finish_failed", END)
