@@ -56,6 +56,12 @@ class CodingSession:
     @property
     def changes(self) -> list[str]:
         return [v.change for v in self.versions if v.change]
+    
+    def restore(self, base_request: str, language: str, versions: list[Version]) -> None:
+        """Load a saved conversation (for example from the database)."""
+        self.base_request = base_request
+        self.language = language
+        self.versions = list(versions)
 
     def start(
         self,
