@@ -37,3 +37,24 @@ def test_other_errors_are_not_retried(monkeypatch):
     assert len(calls) == 1
     
     
+
+
+def test_check_llm_ok(monkeypatch):
+    models = [SimpleNamespace(model=client.settings.model_name)]
+    monkeypatch.setattr(client._client, "list", lambda: SimpleNamespace(models=models))
+    assert client.check_llm() == (True, "")
+
+
+def test_check_llm_model_missing(monkeypatch):
+    monkeypatch.setattr(client._client, "list", lambda: SimpleNamespace(models=[]))
+    ok, message = client.check_llm()
+    assert not ok and "ollama pull" in message
+
+
+def test_check_llm_unreachable(monkeypatch):
+    def boom():
+        raise ConnectionError("down")
+
+    monkeypatch.setattr(client._client, "list", boom)
+    ok, message = client.check_llm()
+    assert not ok and "Ollama" in message

@@ -57,6 +57,19 @@ def chat(
 
     raise LLMError("The model did not return an answer.")
 
+def check_llm() -> tuple[bool, str]:
+    """Is Ollama reachable, and is the configured model installed?"""
+    try:
+        models = _client.list().models
+    except Exception:
+        return False, "Cannot reach Ollama. Is the Ollama app running?"
+    installed = {m.model for m in models if m.model}
+    if settings.model_name not in installed:
+        return False, (
+            f"The model '{settings.model_name}' is not installed. "
+            f"Run: ollama pull {settings.model_name}"
+        )
+    return True, ""
 
 if __name__ == "__main__":
     # Quick manual test: run with  uv run python -m src.llm.client
