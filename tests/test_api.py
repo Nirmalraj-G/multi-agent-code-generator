@@ -245,3 +245,10 @@ def test_debug_without_a_problem_stores_nothing(make_client):
     assert body["status"] == "no_problem"
     assert body["session_id"] is None
     assert client.get("/sessions").json() == []
+    
+
+
+def test_home_redirects_to_the_docs(make_client):
+    response = make_client().get("/", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/docs"

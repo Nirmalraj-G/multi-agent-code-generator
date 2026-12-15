@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from src.api.routes import router
 from src.db.database import init_db
@@ -27,6 +27,11 @@ app = FastAPI(
 )
 app.include_router(router)
 
+
+
+@app.get("/", include_in_schema=False)
+def home():
+    return RedirectResponse(url="/docs")
 
 @app.exception_handler(Exception)
 async def unexpected_error(request: Request, exc: Exception):

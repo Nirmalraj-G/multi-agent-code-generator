@@ -103,3 +103,34 @@ def test_memory_bomb_is_stopped():
 def test_fork_bomb_is_contained():
     r = run_code("python", "import os\nwhile True:\n    os.fork()", timeout=5)
     assert r.error is None and not r.success
+    
+
+
+
+# ---------- Output limits and exit codes ----------
+
+def test_endless_output_is_cut_and_stopped():
+    r = run_code("python", "while True:\n    print('x' * 100)", timeout=5)
+    assert r.error is None and not r.success
+    assert r.output_truncated
+    assert len(r.stdout) < 11_000
+    assert r.duration < 20
+
+
+def test_endless_error_output_is_cut_and_stopped():
+    code = "import sys\nwhile True:\n    sys.stderr.write('x' * 100 + '\\n')"
+    r = run_code("python", code, timeout=5)
+    assert r.error is None and not r.success
+    assert r.output_truncated
+    assert len(r.stderr) < 11_000
+
+
+def test_normal_large_output_is_not_flagged():
+    r = run_code("python", "print('a' * 5000)")
+    assert r.success and not r.output_truncated
+    assert len(r.stdout.strip()) == 5000
+
+
+def test_exit_code_is_preserved():
+    r = run_code("python", "import sys\nsys.exit(3)")
+    assert r.error is None and r.exit_code == 3 and not r.success

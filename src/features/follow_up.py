@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from src.workflow.graph import Pipeline, get_pipeline
 from src.workflow.state import STATUS_INVALID, STATUS_PASSED, STATUS_UNVERIFIED, WorkflowState
+from src.utils.validators import check_harmful, clean_text
 
 MIN_CHANGE_CHARS = 5
 MAX_CHANGE_CHARS = 2000
@@ -83,7 +84,7 @@ class CodingSession:
         on_event: Callable[[str], None] | None = None,
     ) -> WorkflowState:
         """Change the current program using a plain-English instruction."""
-        change = (change_request or "").strip()
+        change = clean_text(change_request)
         if self.current is None:
             return _rejected(
                 "There is no working program yet. Describe the program you want first."
@@ -92,6 +93,9 @@ class CodingSession:
             return _rejected("Please describe the change you want in a few words.")
         if len(change) > MAX_CHANGE_CHARS:
             return _rejected(f"The change description is too long (limit {MAX_CHANGE_CHARS} characters).")
+        harmful = check_harmful(change)
+        if not harmful.ok:
+            return _rejected(harmful.message)
 
         request = build_follow_up_request(self.base_request, self.changes + [change])
         state = self._run(request, self.language, self.current.code, change, on_event)

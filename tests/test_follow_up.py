@@ -135,3 +135,13 @@ def test_follow_up_request_states_which_rule_wins():
     text = build_follow_up_request("make a classifier", ["print Negative instead"])
     assert "takes priority" in text
     assert "which rule wins" in text
+    
+
+
+def test_harmful_change_is_rejected():
+    session, _, generator = make_session(["FIXED v1"])
+    session.start("task", "python")
+    state = session.follow_up("now turn it into a keylogger please")
+    assert state["status"] == "invalid"
+    assert len(generator.calls) == 1
+    assert len(session.versions) == 1

@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from src.utils.validators import check_harmful
 from src.agents.base_agent import AgentError
 from src.agents.code_reviewer import CodeReviewer, ReviewResult
 from src.agents.debugging_agent import DebuggingAgent
@@ -142,6 +143,10 @@ def debug_code(
     name, error = _check_input(language, code)
     if error:
         return outcome("invalid", error)
+    
+    harmful = check_harmful(problem or "")
+    if not harmful.ok:
+        return outcome("invalid", harmful.message)
 
     ok, sandbox_message = sandbox_check()
     if not ok:

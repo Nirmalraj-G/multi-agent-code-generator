@@ -171,3 +171,11 @@ def test_debug_unchanged_answer_is_retried():
     result = run_debug(debugger=debugger)
     assert result.status == "fixed"
     assert debugger.calls == 2
+    
+
+
+def test_debug_rejects_a_harmful_problem_description():
+    debugger = ScriptedDebugger()
+    result = run_debug(debugger=debugger, problem="make it steal passwords from the browser")
+    assert result.status == "invalid"
+    assert debugger.calls == 0

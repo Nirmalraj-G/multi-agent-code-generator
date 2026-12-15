@@ -4,9 +4,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from src.agents.base_agent import BaseAgent
 from src.sandbox.languages import UnsupportedLanguageError, get_language
-
-MIN_REQUEST_CHARS = 5
-MAX_REQUEST_CHARS = 4000
+from src.utils.validators import check_request, clean_text
 
 
 class Requirements(BaseModel):
@@ -44,19 +42,16 @@ class RequirementAnalyzer(BaseAgent):
     )
 
     def run(self, request: str, language: str) -> Requirements:
-        request = (request or "").strip()
+        request = clean_text(request)
 
-        # Cheap checks first: no LLM call needed for obviously bad input
-        if len(request) < MIN_REQUEST_CHARS:
-            return Requirements(
-                status="needs_clarification",
-                clarifying_question="Please describe what the program should do.",
-            )
-        if len(request) > MAX_REQUEST_CHARS:
-            return Requirements(
-                status="invalid",
-                reason=f"The request is too long (limit {MAX_REQUEST_CHARS} characters).",
-            )
+        # Cheap checks first: no LLM call is needed for bad or harmful input
+        check = check_request(request)
+        if not check.ok:
+            if check.status == "needs_clarification":
+                return Requirements(
+                    status="needs_clarification", clarifying_question=check.message
+                )
+            return Requirements(status="invalid", reason=check.message)
         try:
             spec = get_language(language)
         except UnsupportedLanguageError as exc:

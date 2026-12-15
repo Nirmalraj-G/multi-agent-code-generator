@@ -11,9 +11,23 @@ from src.config import settings
 from src.sandbox.languages import UnsupportedLanguageError, get_language
 
 IMAGE_NAME = "code-sandbox:latest"
-MAX_OUTPUT_CHARS = 10_000
+MAX_OUTPUT_CHARS = 10_000       # what we keep and show
+OUTPUT_CAP_BYTES = 20_000       # what the container lets through (more, so we can tell it was cut)
+FILE_SIZE_LIMIT_BLOCKS = 2048   # 512-byte blocks: no file the program writes may exceed 1 MiB
 COMPILE_TIMEOUT_SECONDS = 30
 WORK_ROOT = Path(".sandbox_tmp")
+
+DOCKER_FAILURE_MARKERS = (
+    "failed to connect to the docker api",
+    "cannot connect to the docker daemon",
+    "error during connect",
+    "is the docker daemon running",
+    "unable to find image",
+    "pull access denied",
+    "docker: error response from daemon",
+    "docker desktop",
+    "dockerdesktoplinuxengine",
+)
 
 
 @dataclass
@@ -25,6 +39,8 @@ class ExecutionResult:
     duration: float = 0.0
     # Set only when the SANDBOX has a problem (not when the user's code fails)
     error: str | None = None
+    # True when the program printed more than we keep, and the output was cut
+    output_truncated: bool = False
 
     @property
     def success(self) -> bool:
@@ -41,18 +57,6 @@ def _truncate(text: str) -> str:
         return text
     return text[:MAX_OUTPUT_CHARS] + f"\n... [output truncated at {MAX_OUTPUT_CHARS} characters]"
 
-DOCKER_FAILURE_MARKERS = (
-    "failed to connect to the docker api",
-    "cannot connect to the docker daemon",
-    "error during connect",
-    "is the docker daemon running",
-    "unable to find image",
-    "pull access denied",
-    "docker: error response from daemon",
-    "docker desktop",
-    "dockerdesktoplinuxengine",
-)
-
 
 def _docker_failed(stderr: str) -> bool:
     """True when Docker itself failed (not running, image missing), not the user's code."""
@@ -68,11 +72,31 @@ def _kill_container(name: str) -> None:
 
 
 def _build_script(spec, timeout: int) -> str:
-    steps = ["mkdir -p /tmp/work", "cp /code/* /tmp/work/", "cd /tmp/work"]
+    """The shell script that runs inside the container.
+
+    - no file the program writes can exceed 1 MiB (`ulimit -f`)
+    - standard output and error are cut after OUTPUT_CAP_BYTES inside the container, so a
+      program that prints endlessly is stopped long before it can fill the host's memory
+    - the program's real exit code is kept (124 means it ran out of time)
+    """
+    cap = OUTPUT_CAP_BYTES + 1
+    lines = [
+        f"ulimit -f {FILE_SIZE_LIMIT_BLOCKS}",
+        "mkdir -p /tmp/work && cp /code/* /tmp/work/ && cd /tmp/work || exit 1",
+    ]
     if spec.compile_cmd:
-        steps.append(f"timeout -k 2 {COMPILE_TIMEOUT_SECONDS} {spec.compile_cmd}")
-    steps.append(f"timeout -k 2 {timeout} {spec.run_cmd}")
-    return " && ".join(steps)
+        lines.append(
+            f"timeout -k 2 {COMPILE_TIMEOUT_SECONDS} {spec.compile_cmd} > /tmp/compile.log 2>&1 "
+            f"|| {{ s=$?; head -c {cap} /tmp/compile.log >&2; exit $s; }}"
+        )
+    lines += [
+        f"( timeout -k 2 {timeout} {spec.run_cmd}; echo $? > /tmp/exit_code ) "
+        f"2> /tmp/stderr.log | head -c {cap}",
+        f"head -c {cap} /tmp/stderr.log >&2",
+        "code=$(cat /tmp/exit_code 2>/dev/null)",
+        "exit ${code:-1}",  # if the exit code is missing, report a failure, never a success
+    ]
+    return "; ".join(lines)
 
 
 def run_code(
@@ -145,9 +169,11 @@ def run_code(
 
         duration = time.time() - start
         code_ = proc.returncode
-        stderr = proc.stderr
+        stdout = proc.stdout or ""
+        stderr = proc.stderr or ""
+        truncated = len(stdout) > MAX_OUTPUT_CHARS or len(stderr) > MAX_OUTPUT_CHARS
 
-        # Docker itself failed (daemon not running, image missing, ...)
+        # Docker itself failed (not running, paused, image missing, ...)
         if code_ != 0 and _docker_failed(stderr):
             return ExecutionResult(
                 stderr=_truncate(stderr),
@@ -158,22 +184,29 @@ def run_code(
         # `timeout` returns 124 (or 137 if it had to force-kill)
         if code_ == 124 or (code_ == 137 and duration >= timeout):
             return ExecutionResult(
-                stdout=_truncate(proc.stdout),
+                stdout=_truncate(stdout),
                 stderr=_truncate(
                     stderr + f"\nExecution exceeded the {timeout}s time limit and was stopped."
                 ),
                 timed_out=True,
                 duration=duration,
+                output_truncated=truncated,
             )
 
         if code_ == 137:
             stderr += "\nProcess was killed (most likely it exceeded the memory limit)."
+        if truncated and code_ != 0:
+            stderr += (
+                f"\nThe program printed more than {MAX_OUTPUT_CHARS} characters, "
+                "so its output was cut and it was stopped."
+            )
 
         return ExecutionResult(
-            stdout=_truncate(proc.stdout),
+            stdout=_truncate(stdout),
             stderr=_truncate(stderr),
             exit_code=code_,
             duration=duration,
+            output_truncated=truncated,
         )
 
 
@@ -213,6 +246,7 @@ def check_sandbox() -> tuple[bool, str]:
         "The code sandbox is not available. Please make sure Docker Desktop "
         "is running (and not paused), then try again."
     )
+
 
 if __name__ == "__main__":
     # Quick manual test:  uv run python -m src.sandbox.executor
