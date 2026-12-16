@@ -42,6 +42,7 @@ def chat(
                 messages=messages,
                 options={"temperature": current_temperature, "num_predict": MAX_TOKENS},
                 format="json" if json_mode else None,
+                keep_alive=settings.keep_alive,
             )
             return response.message.content
         except ollama.ResponseError as exc:

@@ -74,9 +74,10 @@ def _kill_container(name: str) -> None:
 def _build_script(spec, timeout: int) -> str:
     """The shell script that runs inside the container.
 
-    - no file the program writes can exceed 1 MiB (`ulimit -f`)
-    - standard output and error are cut after OUTPUT_CAP_BYTES inside the container, so a
-      program that prints endlessly is stopped long before it can fill the host's memory
+    - no file the program writes can exceed 1 MiB (`ulimit -f`), which also stops output floods
+    - output goes to files, not pipes, so leftover child processes can never hold the run open
+    - when the program ends, every leftover process is killed
+    - only the first OUTPUT_CAP_BYTES of each output are sent back
     - the program's real exit code is kept (124 means it ran out of time)
     """
     cap = OUTPUT_CAP_BYTES + 1
@@ -90,11 +91,12 @@ def _build_script(spec, timeout: int) -> str:
             f"|| {{ s=$?; head -c {cap} /tmp/compile.log >&2; exit $s; }}"
         )
     lines += [
-        f"( timeout -k 2 {timeout} {spec.run_cmd}; echo $? > /tmp/exit_code ) "
-        f"2> /tmp/stderr.log | head -c {cap}",
+        f"timeout -k 2 {timeout} {spec.run_cmd} > /tmp/stdout.log 2> /tmp/stderr.log",
+        "code=$?",
+        "kill -9 -1 2>/dev/null",  # a built-in command, so it works even when no process can be forked
+        f"head -c {cap} /tmp/stdout.log",
         f"head -c {cap} /tmp/stderr.log >&2",
-        "code=$(cat /tmp/exit_code 2>/dev/null)",
-        "exit ${code:-1}",  # if the exit code is missing, report a failure, never a success
+        "exit $code",
     ]
     return "; ".join(lines)
 
@@ -143,7 +145,8 @@ def run_code(
         ]
 
         start = time.time()
-        backstop = timeout + COMPILE_TIMEOUT_SECONDS + 15  # safety net only
+        compile_allowance = COMPILE_TIMEOUT_SECONDS if spec.compile_cmd else 0
+        backstop = timeout + compile_allowance + 10  # safety net only
         try:
             proc = subprocess.run(
                 cmd,

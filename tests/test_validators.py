@@ -104,3 +104,31 @@ def test_analyzer_rejects_long_requests_without_the_llm(monkeypatch):
     forbid_llm(monkeypatch)
     result = RequirementAnalyzer().run("write a program " * 400, "python")
     assert result.status == "invalid"
+    
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hi generate python code",
+        "make a program",
+        "write some code",
+        "Hello, can you write me a java program?",
+        "create a script in python",
+    ],
+)
+def test_generic_requests_ask_what_the_program_should_do(text):
+    result = check_request(text)
+    assert not result.ok and result.status == "needs_clarification"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Write a program that sorts numbers",
+        "generate python code that reverses a string",
+        "Hi, write a program to add two numbers",
+    ],
+)
+def test_specific_requests_are_not_generic(text):
+    assert check_request(text).ok

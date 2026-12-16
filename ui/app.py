@@ -28,6 +28,7 @@ EXAMPLES = {
     "Sort numbers": "Read integers on one line and print them sorted in ascending order, separated by single spaces",
     "Word count": "Read a line of text and print how many words it contains",
 }
+SHORT_JOBS = ("explain", "review")  # answered in one piece, with no live progress
 
 st.set_page_config(page_title="Multi-Agent Code Generator", page_icon="🤖", layout="wide")
 
@@ -40,10 +41,14 @@ STATE_DEFAULTS = {
     "convert_result": None,
     "tools_result": None,
     "request_text": "",
+    "job": None,
 }
 for _key, _value in STATE_DEFAULTS.items():
     if _key not in st.session_state:
         st.session_state[_key] = _value
+
+# While a job is queued or running, every control is locked, so nothing can interrupt it.
+busy = st.session_state.job is not None
 
 
 @st.cache_resource
@@ -60,7 +65,7 @@ client = get_client(API_URL)
 
 
 # ----------------------------------------------------------------------
-# State changes (used as button callbacks, so they run before the page is drawn)
+# State changes (button callbacks run before the page is drawn)
 # ----------------------------------------------------------------------
 def flash(level: str, text: str) -> None:
     st.session_state["flash"] = (level, text)
@@ -141,46 +146,137 @@ def undo_last() -> None:
         flash("info", "Nothing to undo: this is the first version.")
 
 
-def finish_run(result: dict) -> None:
-    """Store the result of a generate or follow-up run, then redraw the page."""
-    st.session_state.last_result = result
-    session_id = result.get("session_id")
-    if session_id is not None:
-        st.session_state.session_id = session_id
-        st.session_state.language = result.get("language") or st.session_state.language
-        st.session_state.selected_version_id = result.get("version_id")
-        refresh_detail()
+# ----------------------------------------------------------------------
+# Queueing a job (a button only queues it; the job runs at the end of the page)
+# ----------------------------------------------------------------------
+def queue_job(label: str, path: str, payload: dict, target: str) -> None:
+    st.session_state.job = {"label": label, "path": path, "payload": payload, "target": target}
+
+
+def submit_generate() -> None:
+    request = st.session_state.get("request_text", "").strip()
+    if len(request) < 5:
+        flash("warning", "Please describe the program you want in a few words.")
+        return
+    language = st.session_state.get("language_choice", "python")
+    queue_job(
+        "The agents are working...", "/generate", {"request": request, "language": language}, "generate"
+    )
+
+
+def submit_follow_up() -> None:
+    change = st.session_state.get("follow_up_text", "").strip()
+    session_id = st.session_state.session_id
+    if len(change) < 5:
+        flash("warning", "Please describe the change in a few words.")
+        return
+    queue_job(
+        "The agents are applying your change...",
+        f"/sessions/{session_id}/follow-up",
+        {"change": change},
+        "follow_up",
+    )
+
+
+def submit_convert() -> None:
+    source = st.session_state.get("convert_source")
+    target = st.session_state.get("convert_target")
+    code = st.session_state.get("convert_code", "")
+    if source == target:
+        flash("warning", "Please choose two different languages.")
+    elif not code.strip():
+        flash("warning", "Please paste some code first.")
+    else:
+        queue_job(
+            "Converting and verifying...",
+            "/convert",
+            {"code": code, "source_language": source, "target_language": target},
+            "convert",
+        )
+
+
+def submit_tool() -> None:
+    tool = st.session_state.get("tool_choice", "Explain")
+    code = st.session_state.get("tools_code", "")
+    if not code.strip():
+        flash("warning", "Please paste some code first.")
+        return
+    payload = {"code": code, "language": st.session_state.get("tools_language", "python")}
+    if tool == "Debug":
+        payload.update(
+            problem=st.session_state.get("tools_problem", ""),
+            sample_input=st.session_state.get("tools_sample", ""),
+            expected_output=st.session_state.get("tools_expected", ""),
+        )
+        queue_job("Debugging...", "/debug", payload, "debug")
+    else:
+        payload["description"] = st.session_state.get("tools_description", "")
+        path = "/explain" if tool == "Explain" else "/review"
+        queue_job("The agent is reading your code...", path, payload, tool.lower())
+
+
+def apply_result(target: str, result: dict) -> None:
+    """Store the result of a finished job."""
+    if target in ("generate", "follow_up"):
+        st.session_state.last_result = result
+        session_id = result.get("session_id")
+        if session_id is not None:
+            st.session_state.session_id = session_id
+            st.session_state.language = result.get("language") or st.session_state.language
+            st.session_state.selected_version_id = result.get("version_id")
+            refresh_detail()
+    elif target == "convert":
+        st.session_state.convert_result = result
+    else:
+        st.session_state.tools_result = {"tool": target.title(), "data": result}
+
+
+def run_job(label: str, path: str, payload: dict, streaming: bool) -> tuple[dict | None, str | None]:
+    """Run a job on the backend and show what the agents are doing, live."""
+    result = None
+    failure = None
+    with st.status(label, expanded=True) as status:
+        status.write("The controls are locked until the agents finish. Please wait.")
+        try:
+            if streaming:
+                result = client.run_stream(
+                    path, payload, on_event=lambda text: status.write(f"▸ {text}")
+                )
+            else:
+                result = client.post_json(path, payload)
+        except ApiError as exc:
+            failure = str(exc)
+            status.update(label="The request could not be completed", state="error")
+        else:
+            status.update(label="Finished", state="complete", expanded=False)
+    return result, failure
+
+
+def execute_pending_job(area) -> None:
+    """Run the queued job (if any), store its result, and redraw the page unlocked."""
+    job = st.session_state.get("job")
+    if not job:
+        return
+    result = failure = None
+    try:
+        with area:
+            result, failure = run_job(
+                job["label"], job["path"], job["payload"], job["target"] not in SHORT_JOBS
+            )
+    finally:
+        st.session_state.job = None  # always unlock, even if the run was stopped
+    if failure:
+        flash("error", failure)
+    elif result is not None:
+        apply_result(job["target"], result)
     st.rerun()
 
 
 # ----------------------------------------------------------------------
 # Building blocks
 # ----------------------------------------------------------------------
-def run_job(label: str, path: str, payload: dict) -> dict | None:
-    """Run a long job on the backend and show what the agents are doing, live."""
-    failure = None
-    result = None
-    with st.status(label, expanded=True) as status:
-        try:
-            result = client.run_stream(
-                path, payload, on_event=lambda text: status.write(f"▸ {text}")
-            )
-        except ApiError as exc:
-            failure = str(exc)
-            status.update(label="The request could not be completed", state="error")
-        else:
-            level, title = status_style(result.get("status"))
-            status.update(
-                label=title, state="error" if level == "error" else "complete", expanded=False
-            )
-    if failure:
-        st.error(failure)
-        return None
-    return result
-
-
 def render_banner(result: dict | None) -> None:
-    if not result:
+    if not result or busy:
         return
     level, title = status_style(result.get("status"))
     getattr(st, level)(f"**{title}.** {result.get('message', '')}".strip())
@@ -221,7 +317,7 @@ def render_run(
             st.code(code, language=language)
             st.download_button(
                 "⬇ Download code", data=code, file_name=filename_for(language),
-                key=f"{prefix}_download",
+                key=f"{prefix}_download", disabled=busy,
             )
         else:
             st.info("There is no code for this result.")
@@ -279,30 +375,29 @@ def render_run(
 # Tab 1: generate and improve
 # ----------------------------------------------------------------------
 def new_request_form() -> None:
-    language = st.selectbox(
-        "Programming language", LANGUAGE_IDS, format_func=language_label, key="language_choice"
+    st.selectbox(
+        "Programming language",
+        LANGUAGE_IDS,
+        format_func=language_label,
+        key="language_choice",
+        disabled=busy,
     )
     st.text_area(
         "What should the program do?",
         key="request_text",
         height=130,
         placeholder="Example: Write a program that reads n and prints Yes if n is prime, otherwise No",
+        disabled=busy,
     )
     st.caption("Try an example:")
     columns = st.columns(len(EXAMPLES))
     for column, (name, text) in zip(columns, EXAMPLES.items()):
-        column.button(name, key=f"example_{name}", on_click=use_example, args=(text,))
-
-    if st.button("Generate", type="primary", key="generate_button"):
-        request = st.session_state.request_text.strip()
-        if len(request) < 5:
-            st.warning("Please describe the program you want in a few words.")
-            return
-        result = run_job(
-            "The agents are working...", "/generate", {"request": request, "language": language}
+        column.button(
+            name, key=f"example_{name}", on_click=use_example, args=(text,), disabled=busy
         )
-        if result is not None:
-            finish_run(result)
+    st.button(
+        "Generate", type="primary", key="generate_button", on_click=submit_generate, disabled=busy
+    )
 
 
 def session_view(detail: dict) -> None:
@@ -326,6 +421,7 @@ def session_view(detail: dict) -> None:
             index=ids.index(selected["id"]),
             format_func=lambda vid: version_label(by_id[vid]),
             key=f"version_pick_{detail['id']}_{selected['id']}",
+            disabled=busy,
         )
         shown = by_id[chosen_id]
     st.caption(f"{version_label(shown)} — {shown.get('message', '')}")
@@ -334,29 +430,25 @@ def session_view(detail: dict) -> None:
     st.divider()
     chain = chain_versions(versions)
     if not chain:
-        st.info("There is no working version of this program to change yet. Start a new program from the sidebar.")
+        st.info(
+            "There is no working version of this program to change yet. "
+            "Start a new program from the sidebar."
+        )
         return
 
     st.subheader("Change the program")
     with st.form("follow_up_form", clear_on_submit=True):
-        change = st.text_input(
+        st.text_input(
             "Describe a change in plain English",
+            key="follow_up_text",
             placeholder="Example: If n is negative, print Invalid instead of Yes or No",
+            disabled=busy,
         )
-        submitted = st.form_submit_button("Apply change", type="primary")
-    if submitted:
-        if len(change.strip()) < 5:
-            st.warning("Please describe the change in a few words.")
-        else:
-            result = run_job(
-                "The agents are applying your change...",
-                f"/sessions/{detail['id']}/follow-up",
-                {"change": change.strip()},
-            )
-            if result is not None:
-                finish_run(result)
+        st.form_submit_button(
+            "Apply change", type="primary", on_click=submit_follow_up, disabled=busy
+        )
     if len(chain) > 1:
-        st.button("↩ Undo last change", key="undo_button", on_click=undo_last)
+        st.button("↩ Undo last change", key="undo_button", on_click=undo_last, disabled=busy)
 
 
 def generate_tab() -> None:
@@ -377,30 +469,23 @@ def generate_tab() -> None:
 def convert_tab() -> None:
     left, right = st.columns(2)
     source = left.selectbox(
-        "From", LANGUAGE_IDS, format_func=language_label, key="convert_source"
+        "From", LANGUAGE_IDS, format_func=language_label, key="convert_source", disabled=busy
     )
-    target = right.selectbox(
-        "To", LANGUAGE_IDS, index=1, format_func=language_label, key="convert_target"
+    right.selectbox(
+        "To", LANGUAGE_IDS, index=1, format_func=language_label, key="convert_target", disabled=busy
     )
-    code = st.text_area("Paste the program to convert", height=260, key="convert_code")
+    st.text_area("Paste the program to convert", height=260, key="convert_code", disabled=busy)
     st.caption(
         "The program must read standard input and print to standard output. "
         "The converted version is verified by running both programs on the same inputs."
     )
-    if st.button("Convert and verify", type="primary", key="convert_button"):
-        if source == target:
-            st.warning("Please choose two different languages.")
-        elif not code.strip():
-            st.warning("Please paste some code first.")
-        else:
-            result = run_job(
-                "Converting and verifying...",
-                "/convert",
-                {"code": code, "source_language": source, "target_language": target},
-            )
-            if result is not None:
-                st.session_state.convert_result = result
-                st.rerun()
+    st.button(
+        "Convert and verify",
+        type="primary",
+        key="convert_button",
+        on_click=submit_convert,
+        disabled=busy,
+    )
 
     result = st.session_state.convert_result
     if result:
@@ -408,7 +493,7 @@ def convert_tab() -> None:
         if result.get("code"):
             render_run(
                 result,
-                result.get("language") or target,
+                result.get("language") or st.session_state.get("convert_target", "javascript"),
                 "convert",
                 full=False,
                 tests_note="In a conversion, “Expected” is what the original program printed.",
@@ -419,50 +504,41 @@ def convert_tab() -> None:
 # Tab 3: tools for pasted code
 # ----------------------------------------------------------------------
 def tools_tab() -> None:
-    tool = st.radio("What do you want to do?", ["Explain", "Review", "Debug"], horizontal=True, key="tool_choice")
-    language = st.selectbox(
-        "Language", LANGUAGE_IDS, format_func=language_label, key="tools_language"
+    tool = st.radio(
+        "What do you want to do?",
+        ["Explain", "Review", "Debug"],
+        horizontal=True,
+        key="tool_choice",
+        disabled=busy,
     )
-    code = st.text_area("Paste your code", height=260, key="tools_code")
-    payload = {"code": code, "language": language}
+    language = st.selectbox(
+        "Language", LANGUAGE_IDS, format_func=language_label, key="tools_language", disabled=busy
+    )
+    st.text_area("Paste your code", height=260, key="tools_code", disabled=busy)
 
     if tool == "Debug":
-        payload["problem"] = st.text_input("What goes wrong? (optional)", key="tools_problem")
+        st.text_input("What goes wrong? (optional)", key="tools_problem", disabled=busy)
         left, right = st.columns(2)
-        payload["sample_input"] = left.text_area("Example input (optional)", height=100, key="tools_sample")
-        payload["expected_output"] = right.text_area(
-            "Expected output for that input (optional)", height=100, key="tools_expected"
+        left.text_area("Example input (optional)", height=100, key="tools_sample", disabled=busy)
+        right.text_area(
+            "Expected output for that input (optional)",
+            height=100,
+            key="tools_expected",
+            disabled=busy,
         )
         st.caption(
             "With an example input and expected output, the fix must print exactly that. "
             "Without them, the fix is only checked for crashes."
         )
     else:
-        payload["description"] = st.text_input(
-            "What is the program supposed to do? (optional)", key="tools_description"
+        st.text_input(
+            "What is the program supposed to do? (optional)", key="tools_description", disabled=busy
         )
 
-    if st.button(tool, type="primary", key="tools_button"):
-        if not code.strip():
-            st.warning("Please paste some code first.")
-        elif tool == "Debug":
-            result = run_job("Debugging...", "/debug", payload)
-            if result is not None:
-                st.session_state.tools_result = {"tool": "Debug", "data": result}
-                st.rerun()
-        else:
-            data = None
-            with st.spinner("The agent is reading your code..."):
-                try:
-                    data = client.post_json("/explain" if tool == "Explain" else "/review", payload)
-                except ApiError as exc:
-                    st.error(str(exc))
-            if data is not None:
-                st.session_state.tools_result = {"tool": tool, "data": data}
-                st.rerun()
+    st.button(tool, type="primary", key="tools_button", on_click=submit_tool, disabled=busy)
 
     stored = st.session_state.tools_result
-    if not stored:
+    if not stored or busy:
         return
     st.divider()
     st.subheader(f"Result: {stored['tool']}")
@@ -494,7 +570,7 @@ health = load_health(API_URL)
 
 with st.sidebar:
     st.title("🤖 Code Agents")
-    st.button("➕ New program", key="new_program", on_click=new_program)
+    st.button("➕ New program", key="new_program", on_click=new_program, disabled=busy)
     st.divider()
     st.subheader("History")
     sessions = load_history()
@@ -508,10 +584,15 @@ with st.sidebar:
             key=f"open_{item['id']}",
             on_click=open_session,
             args=(item["id"],),
+            disabled=busy,
         )
         delete_col.button(
-            "🗑", key=f"delete_{item['id']}", on_click=remove_session, args=(item["id"],),
+            "🗑",
+            key=f"delete_{item['id']}",
+            on_click=remove_session,
+            args=(item["id"],),
             help="Delete this session",
+            disabled=busy,
         )
     st.divider()
     st.subheader("Status")
@@ -521,7 +602,7 @@ with st.sidebar:
         st.caption(f"Model: {health['llm_model']}")
         st.markdown(("✅" if health["llm_ok"] else "❌") + " Language model (Ollama)")
         st.markdown(("✅" if health["sandbox_ok"] else "❌") + " Code sandbox (Docker)")
-    if st.button("Refresh status", key="refresh_status"):
+    if st.button("Refresh status", key="refresh_status", disabled=busy):
         load_health.clear()
         st.rerun()
 
@@ -533,6 +614,7 @@ st.caption(
 show_flash()
 
 if health is None:
+    st.session_state.job = None  # nothing can run while the backend is offline
     st.error(f"Cannot reach the backend at {API_URL}.")
     st.markdown("Start it in another terminal, then press **Refresh status** in the sidebar:")
     st.code("uv run uvicorn src.api.main:app --port 8000", language="bash")
@@ -541,6 +623,8 @@ if not health["llm_ok"]:
     st.warning(health["llm_message"] or "The language model is not available.")
 if not health["sandbox_ok"]:
     st.warning(health["sandbox_message"] or "The code sandbox is not available.")
+
+progress_area = st.container()  # the live progress of a running job appears here, at the top
 
 tab_generate, tab_convert, tab_tools = st.tabs(
     ["💬 Generate & improve", "🔁 Convert code", "🛠 Tools for your code"]
@@ -551,3 +635,5 @@ with tab_convert:
     convert_tab()
 with tab_tools:
     tools_tab()
+
+execute_pending_job(progress_area)  # last: the page is fully drawn (and locked) before this runs

@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     sandbox_timeout_seconds: int = 10
     sandbox_memory_limit: str = "256m"
     max_debug_retries: int = 3
+    keep_alive: str = "30m"
     database_url: str = "sqlite:///./app.db"
 
 

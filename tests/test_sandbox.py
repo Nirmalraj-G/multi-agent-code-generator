@@ -134,3 +134,17 @@ def test_normal_large_output_is_not_flagged():
 def test_exit_code_is_preserved():
     r = run_code("python", "import sys\nsys.exit(3)")
     assert r.error is None and r.exit_code == 3 and not r.success
+    
+
+
+def test_fork_bomb_does_not_keep_the_run_open():
+    r = run_code("python", "import os\nwhile True:\n    os.fork()", timeout=5)
+    assert r.error is None and not r.success
+    assert r.duration < 15
+
+
+def test_leftover_child_process_does_not_delay_the_result():
+    code = "import subprocess\nsubprocess.Popen(['sleep', '60'])\nprint('done')"
+    r = run_code("python", code, timeout=10)
+    assert r.success and r.stdout.strip() == "done"
+    assert r.duration < 10

@@ -11,7 +11,7 @@ First decide: is the user asking for a computer program, script or function to b
 Choose a status:
 - "clear": the request describes a concrete programming task that can be implemented.
   If small details are missing, make sensible assumptions and list them in "assumptions". Do NOT ask questions about small details.
-- "needs_clarification": the request is too vague to implement (for example "make a program" or "build something cool"). Put ONE short question in "clarifying_question".
+- "needs_clarification": the request is too vague to implement (for example "make a program" or "build something cool"). A request that clearly wants code but does not say what the program should do (for example "hi generate python code") also belongs here, not in "invalid". Put ONE short question in "clarifying_question".
 - "invalid": the user is NOT asking for code to be written. Examples: general knowledge questions ("What is the capital of France?", "Who won the match?"), chit-chat, jokes, or requests for harmful software such as malware, keyloggers or exploits. Briefly explain in "reason".
 
 Rules for the specification:

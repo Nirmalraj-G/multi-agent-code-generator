@@ -37,6 +37,16 @@ _HARMFUL_PATTERNS = [
     )
 ]
 
+_LANGS = r"(?:python|java|javascript|js|c\+\+|cpp|c)"
+
+# "make a program", "hi generate python code": the user wants code but has not said what it should do
+_GENERIC_REQUEST = re.compile(
+    r"^(?:(?:hi|hii|hello|hey)[\s,!.]*)?"
+    r"(?:please[\s,]+)?(?:(?:can|could) you[\s,]+(?:please[\s,]+)?)?"
+    r"(?:generate|write|create|make|build|give me|code)\s+(?:me\s+)?(?:(?:some|a|an|the)\s+)?"
+    rf"(?:{_LANGS}\s+)?(?:code|program|script|function|app|application)"
+    rf"(?:\s+(?:in|using)\s+{_LANGS})?[\s.!?]*$"
+)
 
 @dataclass(frozen=True)
 class CheckResult:
@@ -78,4 +88,14 @@ def check_request(text: str | None, max_chars: int = MAX_REQUEST_CHARS) -> Check
         return CheckResult(
             False, "invalid", f"The request is too long (limit {max_chars} characters)."
         )
-    return check_harmful(cleaned)
+    harmful = check_harmful(cleaned)
+    if not harmful.ok:
+        return harmful
+    normalized = " ".join(unicodedata.normalize("NFKC", cleaned).lower().split())
+    if _GENERIC_REQUEST.match(normalized):
+        return CheckResult(
+            False,
+            "needs_clarification",
+            "What should the program do? For example: “read a number and print whether it is prime”.",
+        )
+    return CheckResult(True)
