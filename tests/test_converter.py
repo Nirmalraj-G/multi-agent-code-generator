@@ -249,3 +249,44 @@ def test_designer_failure_falls_back_to_trap_inputs():
         designer=RaisingDesigner(), converter=FakeConverter("GOOD")
     ).convert("python", "java", "print(1)")
     assert result.status == "verified"
+    
+
+
+def float_runner(language, code, stdin="", timeout=None):
+    return ExecutionResult(stdout="4.0\n", exit_code=0)
+
+
+class DotZeroTester:
+    """The converted program prints 4 where the original printed 4.0, until its code is GOOD."""
+
+    def run(self, language, code, scenarios, timeout=None):
+        ok = code == "GOOD"
+        return ScenarioReport(
+            results=[
+                ScenarioResult(
+                    scenario=s,
+                    passed=ok,
+                    actual_output=s.expected_output if ok else "4\n",
+                )
+                for s in scenarios
+            ]
+        )
+
+
+class RecordingDebugger:
+    def __init__(self):
+        self.failures_seen = []
+
+    def run(self, language, requirements, code, failures_text,
+            review_notes="", previous_attempts=None):
+        self.failures_seen.append(failures_text)
+        return DebugResult(diagnosis="x", code="GOOD", changed=True, test_suspect=False)
+
+
+def test_debugger_receives_the_formatting_analysis():
+    debugger = RecordingDebugger()
+    result = make_pipeline(
+        tester=DotZeroTester(), debugger=debugger, runner=float_runner
+    ).convert("python", "javascript", "print(1.5 + 2.5)")
+    assert result.status == "verified"
+    assert "do NOT change the arithmetic" in debugger.failures_seen[0]

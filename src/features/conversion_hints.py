@@ -7,6 +7,8 @@ _PY_FLOOR_OPS = re.compile(r"//|divmod\(|[\w)\]]\s*%\s*[\w(\-]")
 # C-family source: / or % between two operands.
 _C_ARITHMETIC = re.compile(r"[\w)\]]\s*[/%]\s*[\w(\-]")
 _PY_INT_READ = re.compile(r"\bint\(")
+# Python source that works with floats: float(), true division, decimal literals, round(), math.*
+_PY_FLOAT_USE = re.compile(r"\bfloat\(|[\w)\]]\s*/(?!/)\s*[\w(]|\d\.\d|\bround\(|\bmath\.")
 
 _C_FLOOR = (
     "- Python's // and % round toward negative infinity (-7 // 2 is -4 and -7 % 2 is 1), "
@@ -51,6 +53,37 @@ _JS_EMPTY_SPLIT = (
     "const tokens = text.trim() === '' ? [] : text.trim().split(/\\s+/);"
 )
 
+_JS_FLOAT_PRINT = (
+    "- JavaScript has only one number type, so it cannot tell Python's int 4 from Python's float "
+    "4.0, and console.log(4.0) prints 4. Python prints a float with a decimal point or an exponent "
+    "(4.0, 0.5, 1e+16, inf, nan), and JavaScript writes Infinity and NaN. Print every value that "
+    "is a float in Python with this helper (a value that is an int in Python stays a plain number):\n"
+    "function pyFloat(x) {\n"
+    "  if (Number.isNaN(x)) return 'nan';\n"
+    "  if (!Number.isFinite(x)) return x > 0 ? 'inf' : '-inf';\n"
+    "  if (x === 0) return Object.is(x, -0) ? '-0.0' : '0.0';\n"
+    "  const a = Math.abs(x);\n"
+    "  if (a >= 1e16 || a < 1e-4) {\n"
+    "    return x.toExponential().replace(/e([+-])(\\d)$/, (m, s, d) => 'e' + s + '0' + d);\n"
+    "  }\n"
+    "  return Number.isInteger(x) ? x.toFixed(1) : String(x);\n"
+    "}\n"
+    "If a Python variable is a float on one code path and an int on another (for example "
+    "result = int(result) only when both inputs are whole numbers), keep a boolean next to it, "
+    "set it on the same path, and print with it:\n"
+    "let resultIsFloat = true;\n"
+    "if (Number.isInteger(num1) && Number.isInteger(num2)) { result = Math.trunc(result); "
+    "resultIsFloat = false; }\n"
+    "console.log(resultIsFloat ? pyFloat(result) : String(result));\n"
+    "Python's int(x) cuts toward zero, so use Math.trunc(x), never Math.floor(x) or Math.round(x)."
+)
+
+_FLOAT_PRINT_GENERIC = (
+    "- Python prints a float with a decimal point or an exponent (4.0, 0.5, 1e+16, inf, nan). "
+    "Reproduce exactly that text for every value that is a float in Python, and keep values "
+    "that are ints in Python as plain integers."
+)
+
 _TRUNC_FOR_PYTHON = (
     "- In C, C++ and Java, / and % on integers truncate toward zero (-7 / 2 is -3 and "
     "-7 % 2 is -1), but Python's // and % round toward negative infinity. Copy these helpers "
@@ -84,6 +117,8 @@ def hints_for(source: str, target: str, code: str) -> str:
             hints.append(_NO_OVERFLOW)
         if target == "javascript" and ".split(" in code:
             hints.append(_JS_EMPTY_SPLIT)
+        if _PY_FLOAT_USE.search(code):
+            hints.append(_JS_FLOAT_PRINT if target == "javascript" else _FLOAT_PRINT_GENERIC)
 
     if source in C_FAMILY and _C_ARITHMETIC.search(code):
         if target == "python":
@@ -92,3 +127,53 @@ def hints_for(source: str, target: str, code: str) -> str:
             hints.append(_TRUNC_FOR_JS)
 
     return "\n".join(hints)
+
+
+
+_WHOLE_FLOAT = re.compile(r"[+-]?\d+\.0+")
+
+
+def explain_difference(expected: str, actual: str) -> str | None:
+    """Say in plain words how two outputs differ, but ONLY when the difference is just the way
+    numbers are written. Returns None when anything else differs."""
+    expected_tokens = (expected or "").split()
+    actual_tokens = (actual or "").split()
+    if not expected_tokens or len(expected_tokens) != len(actual_tokens):
+        return None
+
+    notes: list[str] = []
+    for want, got in zip(expected_tokens, actual_tokens):
+        if want == got:
+            continue
+        if _WHOLE_FLOAT.fullmatch(want) and got == want.split(".")[0]:
+            notes.append(
+                f"expected '{want}' but the program printed '{got}': a float with a whole value "
+                "must keep its '.0'"
+            )
+        elif want.lower() in ("inf", "-inf", "nan") and got in ("Infinity", "-Infinity", "NaN"):
+            notes.append(
+                f"expected '{want}' but the program printed '{got}': "
+                "print inf and nan in Python's spelling"
+            )
+        else:
+            return None  # a real difference, not just number formatting
+    return "; ".join(notes) or None
+
+
+def explain_failures(report) -> str:
+    """For the debugging agent: a program-made analysis of failures that are only number formatting."""
+    notes = []
+    for result in report.failures():
+        if result.timed_out or result.error or result.stderr.strip():
+            continue
+        note = explain_difference(result.scenario.expected_output, result.actual_output)
+        if note:
+            notes.append(f"Input {result.scenario.input.strip()!r}: {note}")
+    if not notes:
+        return ""
+    return (
+        "Analysis of the differences (worked out by a program, not guessed):\n- "
+        + "\n- ".join(notes)
+        + "\nOnly the printed text of numbers differs. The logic is correct, so do NOT change the "
+        "arithmetic or the rounding. Change only how the value is printed."
+    )

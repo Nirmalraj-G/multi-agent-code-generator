@@ -12,7 +12,7 @@ from src.agents.debugging_agent import DebuggingAgent
 from src.agents.requirement_analyzer import Requirements
 from src.agents.testing_agent import Scenario, ScenarioReport, TestingAgent
 from src.config import settings
-from src.features.conversion_hints import hints_for
+from src.features.conversion_hints import explain_failures, hints_for
 from src.llm.client import LLMError
 from src.sandbox.executor import check_sandbox, run_code
 from src.sandbox.languages import UnsupportedLanguageError, get_language
@@ -263,8 +263,12 @@ class ConversionPipeline:
             and attempts < settings.max_debug_retries
         ):
             attempts += 1
+            evidence = report.failures_as_text()
+            analysis = explain_failures(report)
+            if analysis:
+                evidence += "\n\n" + analysis
             fix = self.debugger.run(
-                target.name, goal, converted, report.failures_as_text(), previous_attempts=notes
+                target.name, goal, converted, evidence, previous_attempts=notes
             )
             note(f"Debug attempt {attempts}: {fix.diagnosis}")
             notes.append(fix.diagnosis)
