@@ -48,7 +48,7 @@ The agents: Requirement Analyzer, Testing Agent, Code Generator, Code Reviewer, 
 ## Setup
 
 ```powershell
-git clone <your repository url>
+git clone https://github.com/Nirmalraj-G/multi-agent-code-generator.git
 cd multi-agent-code-generator
 uv sync
 Copy-Item .env.example .env          # macOS or Linux: cp .env.example .env
