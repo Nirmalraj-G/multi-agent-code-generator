@@ -26,7 +26,7 @@ Observed results are from runs during development (December 2026). Re-run each s
 | C1 | Python to JavaScript: sort the unique numbers | Verified, including empty input | Verified, 11 of 11 inputs match | `c1_sort_js.png` |
 | C2 | Python to C++: `a // b` and `a % b` | Verified, including `-7 2` and `7 -2` | Verified; the helpers `floor_div` and `floor_mod` and `long long` were used | `c2_divmod_cpp.png` |
 | C3 | Python to Python | Rejected at once | Rejected | `c3_same_language.png` |
-| C4 | Python to JavaScript: add two floats (`1.5 2.5` prints `4.0`) | Verified, or an honest failure | **Not solved**: 6 of 7 match, JavaScript prints `4`. Known limitation | `c4_float_limit.png` |
+| C4 | Python to JavaScript: add two floats (`1.5 2.5` prints `4.0`) | Verified, or an honest failure | **Not solved**: 8 of 10 inputs match. The two that differ are `3.5 2.5` and `1.5 2.5`: Python prints `6.0` and `4.0`, JavaScript prints `6` and `4`. Known limitation | `c4_float_limit.png` |
 
 ## Tools for pasted code
 
@@ -64,11 +64,11 @@ Observed results are from runs during development (December 2026). Re-run each s
 Run `uv run pytest -q`, then `uv run pytest --collect-only -qq` and paste the per-file counts here:
 
 ```text
-(tests/test_api.py: 23
+tests/test_api.py: 23
 tests/test_arbitration.py: 9
 tests/test_code_tools.py: 16
 tests/test_conversion_hints.py: 19
-tests/test_converter.py: 17
+tests/test_converter.py: 19
 tests/test_db.py: 20
 tests/test_debug_and_explain.py: 7
 tests/test_docs.py: 3
@@ -81,5 +81,8 @@ tests/test_testing_agent.py: 9
 tests/test_ui_client.py: 14
 tests/test_ui_helpers.py: 16
 tests/test_validators.py: 40
-tests/test_workflow.py: 22)
+tests/test_workflow.py: 22
+
+Total: 271 tests
+
 ```

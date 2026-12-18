@@ -142,6 +142,6 @@ docs/            architecture, requirements, test scenarios, report outline
 ## Known limitations
 
 - A small local model makes mistakes. Reviews and complexity are estimates, and the tests it writes can be wrong. The system reduces this (tests come from the specification, failing tests are double-checked, the best version is kept) but cannot remove it.
-- A conversion is verified only on the inputs that were tried. Differences in number types can still defeat it: for example, a Python float that prints `4.0` becomes `4` in JavaScript, and a 7B model could not fix this reliably. The system reports such cases as "Not solved" instead of claiming success.
+- A conversion is verified only on the inputs that were tried. Differences in number types can still defeat it: for example, a Python float that prints `4.0` becomes `4` in JavaScript, and a 7B model could not fix this reliably. The system reports such cases as "Not solved" instead of claiming success. A conversion counts as "verified" only when at least 4 inputs could be compared; with fewer it is reported as "unverified".
 - The harmful-request filter is pattern-based. The sandbox is the main protection.
 - Single user, no login. Speed depends heavily on the GPU.
