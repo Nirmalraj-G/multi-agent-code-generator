@@ -23,7 +23,13 @@ log = get_logger("converter")
 
 # Inputs where languages often disagree. They are ALWAYS tried, in addition to the
 # inputs the LLM designs. Any input the original program cannot handle is dropped.
-TRAP_INPUTS = ["\n", "0\n", "-5\n", "-7 2\n", "7 -2\n", "  3   1  2  \n"]
+TRAP_INPUTS = [
+    "\n", "0\n", "-5\n", "-7 2\n", "7 -2\n", "  3   1  2  \n",
+    # typical program shapes, so the check still means something when the model cannot design inputs
+    "5\n", "3 5\n", "10 3\n", "1.5 2.5\n", "1 2 3\n", "hello world\n",
+]
+# A conversion is called "verified" only when at least this many inputs could be compared.
+MIN_VERIFIED_INPUTS = 4
 
 
 class InputSuite(BaseModel):
@@ -314,6 +320,14 @@ class ConversionPipeline:
                 **extra,
             )
         if best_report.all_passed:
+            if best_report.total < MIN_VERIFIED_INPUTS:
+                return result(
+                    "unverified",
+                    f"The {target.name} version matched the original on all {best_report.total} "
+                    "input(s) that could be compared, but that is too few to call the conversion "
+                    "verified. Please test it yourself with more inputs.",
+                    **extra,
+                )
             how = "on the first try" if attempts == 0 else f"after {attempts} fix attempt(s)"
             return result(
                 "verified",

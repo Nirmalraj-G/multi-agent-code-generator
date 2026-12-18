@@ -290,3 +290,32 @@ def test_debugger_receives_the_formatting_analysis():
     ).convert("python", "javascript", "print(1.5 + 2.5)")
     assert result.status == "verified"
     assert "do NOT change the arithmetic" in debugger.failures_seen[0]
+    
+
+
+def two_input_runner(language, code, stdin="", timeout=None):
+    """Only two inputs give a usable reference output; every other input makes the original crash."""
+    if stdin in ("-7 2\n", "7 -2\n"):
+        return ExecutionResult(stdout="out\n", exit_code=0)
+    return ExecutionResult(stderr="crash", exit_code=1)
+
+
+def test_few_comparable_inputs_are_not_called_verified():
+    result = make_pipeline(
+        converter=FakeConverter("GOOD"), runner=two_input_runner
+    ).convert("python", "java", "print(1)")
+    assert result.status == "unverified"
+    assert "too few" in result.message
+
+
+def test_float_and_two_number_inputs_are_always_tried():
+    seen: list[str] = []
+
+    def recording_runner(language, code, stdin="", timeout=None):
+        seen.append(stdin)
+        return ExecutionResult(stdout="out\n", exit_code=0)
+
+    make_pipeline(converter=FakeConverter("GOOD"), runner=recording_runner).convert(
+        "python", "java", "print(1)"
+    )
+    assert "1.5 2.5\n" in seen and "3 5\n" in seen
